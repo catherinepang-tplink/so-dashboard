@@ -27,3 +27,7 @@ venv/
 
 # Allow simulated data for deployment
 !demo_data/SO_demo.parquet
+
+# Allow only the optimized production dataset
+publish_data/*
+!publish_data/SO.parquet

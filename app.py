@@ -28,28 +28,25 @@ st.caption("Historical SO Performance & Model Analysis")
 BASE_DIR = Path(__file__).resolve().parent
 # ============================================================
 # DATA SOURCE CONFIGURATION
-# Use actual SO data locally and simulated data when the
-# actual dataset is unavailable on the hosted environment.
+# Purpose: Use the optimized production dataset when available.
+# Otherwise, use local data or simulated demo data.
 # ============================================================
 
-LOCAL_DATA_PATH = (
-    BASE_DIR / "processed_data" / "SO.parquet"
-)
+PUBLISH_DATA_PATH = BASE_DIR / "publish_data" / "SO.parquet"
 
-DEMO_DATA_PATH = (
-    BASE_DIR / "demo_data" / "SO_demo.parquet"
-)
+LOCAL_DATA_PATH = BASE_DIR / "processed_data" / "SO.parquet"
 
-if LOCAL_DATA_PATH.exists():
+DEMO_DATA_PATH = BASE_DIR / "demo_data" / "SO_demo.parquet"
+
+if PUBLISH_DATA_PATH.exists():
+    DATA_PATH = PUBLISH_DATA_PATH
+
+elif LOCAL_DATA_PATH.exists():
     DATA_PATH = LOCAL_DATA_PATH
+
 else:
     DATA_PATH = DEMO_DATA_PATH
     st.warning("Demo Mode — Simulated Sales Data")
-
-# Stop if the processed data file is missing
-if not DATA_PATH.exists():
-    st.error("SO.parquet not found. Please run the data preparation notebook.")
-    st.stop()
     
 # ============================================================
 # SECTION 2: CREATE DATABASE QUERY ENGINE
