@@ -26,7 +26,25 @@ st.caption("Historical SO Performance & Model Analysis")
 
 # Define processed data location
 BASE_DIR = Path(__file__).resolve().parent
-DATA_PATH = BASE_DIR / "processed_data" / "SO.parquet"
+# ============================================================
+# DATA SOURCE CONFIGURATION
+# Use actual SO data locally and simulated data when the
+# actual dataset is unavailable on the hosted environment.
+# ============================================================
+
+LOCAL_DATA_PATH = (
+    BASE_DIR / "processed_data" / "SO.parquet"
+)
+
+DEMO_DATA_PATH = (
+    BASE_DIR / "demo_data" / "SO_demo.parquet"
+)
+
+if LOCAL_DATA_PATH.exists():
+    DATA_PATH = LOCAL_DATA_PATH
+else:
+    DATA_PATH = DEMO_DATA_PATH
+    st.warning("Demo Mode — Simulated Sales Data")
 
 # Stop if the processed data file is missing
 if not DATA_PATH.exists():

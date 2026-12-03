@@ -24,3 +24,6 @@ venv/
 
 # VS Code settings
 .vscode/
+
+# Allow simulated data for deployment
+!demo_data/SO_demo.parquet
