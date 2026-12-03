@@ -1,0 +1,26 @@
+# Confidential company data
+raw_data/
+processed_data/
+*.csv
+*.parquet
+*.xlsx
+*.xls
+
+# Jupyter Notebooks
+*.ipynb
+.ipynb_checkpoints/
+
+# Python cache
+__pycache__/
+*.pyc
+
+# Virtual environments
+.venv/
+venv/
+
+# Credentials
+.env
+.streamlit/secrets.toml
+
+# VS Code settings
+.vscode/
