@@ -68,7 +68,7 @@ else:
 # ============================================================
 # SECTION 2: CREATE DATABASE QUERY ENGINE
 # Purpose: Execute SQL queries directly against the Parquet
-# file and cache query results for better performance.
+# file, standardize BU names, and cache query results.
 # ============================================================
 
 @st.cache_data(show_spinner=False)
@@ -76,9 +76,39 @@ def run_query(query, params, data_version):
 
     with duckdb.connect() as con:
 
+        # Load original Parquet data
         con.read_parquet(
             str(DATA_PATH)
-        ).create_view("SO")
+        ).create_view("SO_RAW")
+
+        # Standardize business unit classifications
+        con.execute("""
+            CREATE VIEW SO AS
+
+            SELECT * REPLACE (
+
+                CASE
+                    WHEN UPPER(TRIM("Department Total")) IN (
+                        'CEBU',
+                        'CEBU(KASA)',
+                        'CEBU(TAPO)'
+                    )
+                    THEN 'CEBU'
+
+                    WHEN "Department Total" IS NULL
+                        OR UPPER(TRIM("Department Total")) IN (
+                            '0', '', 'N/A', 'NULL', 'NAN'
+                        )
+                    THEN 'UNMAPPED'
+
+                    ELSE UPPER(TRIM("Department Total"))
+
+                END AS "Department Total"
+
+            )
+
+            FROM SO_RAW
+        """)
 
         return con.execute(
             query,
@@ -91,7 +121,6 @@ data_version = (
     str(DATA_PATH),
     DATA_PATH.stat().st_mtime_ns
 )
-
 
 # ============================================================
 # SECTION 3: RETRIEVE DASHBOARD FILTER OPTIONS
