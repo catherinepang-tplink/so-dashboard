@@ -1,19 +1,17 @@
-
 # ============================================================
 # SECTION 1: IMPORT LIBRARIES AND CONFIGURE DASHBOARD
-# Purpose: Import required libraries, configure the dashboard,
-# and locate the processed SO data.
+# Purpose: Import the required libraries, configure the
+# dashboard appearance, and locate the processed SO data.
 # ============================================================
 
 import streamlit as st
 import duckdb
 import pandas as pd
-import numpy as np
 import plotly.express as px
-
+import plotly.graph_objects as go
+import numpy as np
 
 from pathlib import Path
-
 
 # Configure browser page
 st.set_page_config(
@@ -26,16 +24,15 @@ st.set_page_config(
 # Dashboard title
 st.title("Sell-Out Analytics Dashboard")
 
-st.caption(
-    "Historical SO Performance & Model Analysis"
-)
+st.caption("Historical SO Performance & Model Analysis")
 
-
+# Define processed data location
+BASE_DIR = Path(__file__).resolve().parent
 # ============================================================
 # DATA SOURCE CONFIGURATION
+# Purpose: Use the optimized production dataset when available.
+# Otherwise, use local data or simulated demo data.
 # ============================================================
-
-BASE_DIR = Path(__file__).resolve().parent
 
 PUBLISH_DATA_PATH = BASE_DIR / "publish_data" / "SO.parquet"
 
@@ -43,32 +40,21 @@ LOCAL_DATA_PATH = BASE_DIR / "processed_data" / "SO.parquet"
 
 DEMO_DATA_PATH = BASE_DIR / "demo_data" / "SO_demo.parquet"
 
-
 if PUBLISH_DATA_PATH.exists():
-
     DATA_PATH = PUBLISH_DATA_PATH
 
 elif LOCAL_DATA_PATH.exists():
-
     DATA_PATH = LOCAL_DATA_PATH
 
-elif DEMO_DATA_PATH.exists():
-
-    DATA_PATH = DEMO_DATA_PATH
-
-    st.warning("Demo Mode — Simulated Sales Data")
-
 else:
-
-    st.error("No SO dataset found.")
-
-    st.stop()
-
-
+    DATA_PATH = DEMO_DATA_PATH
+    st.warning("Demo Mode — Simulated Sales Data")
+    
 # ============================================================
 # SECTION 2: CREATE DATABASE QUERY ENGINE
 # Purpose: Execute SQL queries directly against the Parquet
-# file, standardize BU names, and cache query results.
+# file without loading the entire dataset into memory.
+# Cache query results to improve dashboard performance.
 # ============================================================
 
 @st.cache_data(show_spinner=False)
@@ -76,56 +62,28 @@ def run_query(query, params, data_version):
 
     with duckdb.connect() as con:
 
-        # Load original Parquet data
         con.read_parquet(
             str(DATA_PATH)
         ).create_view("SO_RAW")
-
-        # Standardize business unit classifications
         con.execute("""
-            CREATE VIEW SO AS
-
-            SELECT * REPLACE (
-
-                CASE
-                    WHEN UPPER(TRIM("Department Total")) IN (
-                        'CEBU',
-                        'CEBU(KASA)',
-                        'CEBU(TAPO)'
-                    )
-                    THEN 'CEBU'
-
-                    WHEN "Department Total" IS NULL
-                        OR UPPER(TRIM("Department Total")) IN (
-                            '0', '', 'N/A', 'NULL', 'NAN'
-                        )
-                    THEN 'UNMAPPED'
-
-                    ELSE UPPER(TRIM("Department Total"))
-
-                END AS "Department Total"
-
-            )
-
-            FROM SO_RAW
+            CREATE VIEW SO AS SELECT * REPLACE (
+                CASE WHEN UPPER(TRIM("Department Total")) IN ('CEBU','CEBU(KASA)','CEBU(TAPO)') THEN 'CEBU'
+                WHEN "Department Total" IS NULL OR UPPER(TRIM("Department Total")) IN ('0','','N/A','NULL','NAN') THEN 'UNMAPPED'
+                ELSE UPPER(TRIM("Department Total")) END AS "Department Total"
+            ) FROM SO_RAW
         """)
 
-        return con.execute(
-            query,
-            params
-        ).df()
+        return con.execute(query, params).df()
 
 
-# Identify data updates
-data_version = (
-    str(DATA_PATH),
-    DATA_PATH.stat().st_mtime_ns
-)
+# Use the file modification time to identify data updates
+data_version = DATA_PATH.stat().st_mtime_ns
 
 # ============================================================
 # SECTION 3: RETRIEVE DASHBOARD FILTER OPTIONS
-# Purpose: Retrieve available models, accounts, business
-# units, categories, and dates.
+# Purpose: Retrieve unique model names, accounts, business
+# units, categories, and available dates from the database.
+# Filter options automatically update when new data arrives.
 # ============================================================
 
 # Retrieve model names
@@ -140,7 +98,6 @@ models = run_query(
     data_version
 )["Model"].tolist()
 
-
 # Retrieve accounts
 accounts = run_query(
     """
@@ -152,7 +109,6 @@ accounts = run_query(
     [],
     data_version
 )["Account"].tolist()
-
 
 # Retrieve business units
 business_units = run_query(
@@ -166,7 +122,6 @@ business_units = run_query(
     data_version
 )["BU"].tolist()
 
-
 # Retrieve product categories
 categories = run_query(
     """
@@ -178,7 +133,6 @@ categories = run_query(
     [],
     data_version
 )["Category"].tolist()
-
 
 # Retrieve available date range
 date_range = run_query(
@@ -192,14 +146,6 @@ date_range = run_query(
     data_version
 )
 
-
-if pd.isna(date_range.loc[0, "Min_Date"]):
-
-    st.error("The SO dataset is empty.")
-
-    st.stop()
-
-
 min_date = pd.Timestamp(
     date_range.loc[0, "Min_Date"]
 ).date()
@@ -208,39 +154,21 @@ max_date = pd.Timestamp(
     date_range.loc[0, "Max_Date"]
 ).date()
 
-
-# Retrieve globally reported dates
-reported_dates_df = run_query(
-    """
-    SELECT DISTINCT CAST(Date AS DATE) AS SO_Date
-    FROM SO
-    WHERE Date IS NOT NULL
-    ORDER BY SO_Date
-    """,
-    [],
-    data_version
-)
-
-reported_dates = pd.DatetimeIndex(
-    pd.to_datetime(reported_dates_df["SO_Date"])
-).normalize()
-
-
 # ============================================================
 # SECTION 4: CREATE INTERACTIVE DASHBOARD FILTERS
-# Purpose: Allow users to select date ranges, accounts,
-# business units, categories, models, and time granularity.
+# Purpose: Allow users to select custom date ranges,
+# models, accounts, business units, product categories,
+# sales metrics, and time granularity.
+# Empty selections include all available values.
 # ============================================================
 
 st.sidebar.header("Analysis Filters")
-
 
 # Default start date: first day of latest available month
 default_start = max(
     min_date,
     max_date.replace(day=1)
 )
-
 
 # Date range selection
 start_date = st.sidebar.date_input(
@@ -257,9 +185,7 @@ end_date = st.sidebar.date_input(
     max_value=max_date
 )
 
-
 st.sidebar.divider()
-
 
 # Account filter
 selected_accounts = st.sidebar.multiselect(
@@ -267,20 +193,17 @@ selected_accounts = st.sidebar.multiselect(
     options=accounts
 )
 
-
 # Business unit filter
 selected_bu = st.sidebar.multiselect(
     "Business Unit",
     options=business_units
 )
 
-
 # Product category filter
 selected_categories = st.sidebar.multiselect(
     "Product Category",
     options=categories
 )
-
 
 # Searchable model filter
 selected_models = st.sidebar.multiselect(
@@ -289,18 +212,14 @@ selected_models = st.sidebar.multiselect(
     placeholder="Search or select model names"
 )
 
-
 st.sidebar.caption(
     "Leave filters empty to include all values."
 )
 
-
 st.sidebar.divider()
 
-
-# Default metric
+# Use SO Units as the default metric for all calculations
 metric = "Units"
-
 
 # Select time granularity
 granularity = st.sidebar.radio(
@@ -309,16 +228,10 @@ granularity = st.sidebar.radio(
     index=2
 )
 
-
 # Prevent invalid date selections
 if start_date > end_date:
-
-    st.error(
-        "Start Date must be before or equal to End Date."
-    )
-
+    st.error("Start Date must be before or equal to End Date.")
     st.stop()
-
 
 # Display available data period
 st.sidebar.divider()
@@ -327,19 +240,22 @@ st.sidebar.caption(
     f"Available data: {min_date} to {max_date}"
 )
 
-
 # ============================================================
 # SECTION 5: GENERATE DYNAMIC SQL FILTERS
-# Purpose: Separate product filters from date filters so
-# historical comparisons can retrieve earlier SO data.
+# Purpose: Convert dashboard selections into SQL conditions.
+# All subsequent calculations will use these same filters,
+# ensuring that tables, graphs, and metrics remain consistent.
 # ============================================================
 
-dimension_conditions = []
+conditions = [
+    "Date >= ?",
+    "Date < CAST(? AS DATE) + INTERVAL 1 DAY"
+]
 
-dimension_params = []
+params = [start_date, end_date]
 
 
-# Function to add optional dimension filters
+# Function to add optional filters
 def add_filter(column, values):
 
     if values:
@@ -348,49 +264,52 @@ def add_filter(column, values):
             ["?"] * len(values)
         )
 
-        dimension_conditions.append(
+        conditions.append(
             f'"{column}" IN ({placeholders})'
         )
 
-        dimension_params.extend(values)
+        params.extend(values)
 
 
-# Apply selected dimension filters
+# Apply selected filters
 add_filter("Account", selected_accounts)
-
 add_filter("Department Total", selected_bu)
-
 add_filter("Category-CTM", selected_categories)
-
 add_filter("Model", selected_models)
 
+# Combine all SQL conditions
+where_clause = " AND ".join(conditions)
 
-# Function to generate filters for any date range
-def build_date_filter(period_start, period_end):
+# Reuse non-date filters for historical queries
 
-    conditions = [
-        "Date >= ?",
-        "Date < CAST(? AS DATE) + INTERVAL 1 DAY"
-    ]
-
-    conditions.extend(dimension_conditions)
-
-    query_params = [
-        period_start,
-        period_end
-    ] + dimension_params
-
-    return (
-        " AND ".join(conditions),
-        query_params
-    )
+def historical_params(first, last):
+    return [first, last] + params[2:]
 
 
-# Generate current-period filters
-where_clause, params = build_date_filter(
-    start_date,
-    end_date
-)
+def period_available(first, last):
+    return min_date <= first <= last <= max_date
+
+
+def growth(current, previous):
+    return ((current - previous) / previous * 100
+            if pd.notna(previous) and previous > 0 else np.nan)
+
+
+def comparison_dates(months):
+    first = pd.Timestamp(start_date)
+    last = pd.Timestamp(end_date)
+    offset = pd.DateOffset(months=months)
+    previous_first = first - offset
+    previous_last = last - offset
+    # Compare full calendar months to full calendar months.
+    if first.day == 1 and last.is_month_end:
+        previous_last = previous_last + pd.offsets.MonthEnd(0)
+    return previous_first.date(), previous_last.date()
+
+
+yoy_dates = comparison_dates(12)
+monthly_selection = (start_date.year, start_date.month) == (end_date.year, end_date.month)
+mom_dates = comparison_dates(1) if monthly_selection else None
 
 
 # Map time granularity to DuckDB date functions
@@ -404,232 +323,11 @@ period_mapping = {
 
 period = period_mapping[granularity]
 
-
-# ============================================================
-# SECTION 5A: HISTORICAL COMPARISON FUNCTIONS
-# Purpose: Calculate YoY and MoM comparison periods and
-# provide reusable historical query functions.
-# ============================================================
-
-start_ts = pd.Timestamp(start_date)
-
-end_ts = pd.Timestamp(end_date)
-
-
-# Check whether every date in a period is globally reported
-def period_available(period_start, period_end):
-
-    if period_start is None or period_end is None:
-
-        return False
-
-    period_start = pd.Timestamp(period_start)
-
-    period_end = pd.Timestamp(period_end)
-
-    if period_start > period_end:
-
-        return False
-
-    if period_start.date() < min_date:
-
-        return False
-
-    if period_end.date() > max_date:
-
-        return False
-
-    expected_dates = pd.date_range(
-        period_start,
-        period_end,
-        freq="D"
-    )
-
-    return expected_dates.isin(
-        reported_dates
-    ).all()
-
-
-# Calculate growth percentage
-def calculate_growth(current, previous):
-
-    if pd.isna(current) or pd.isna(previous):
-
-        return np.nan
-
-    if previous <= 0:
-
-        return np.nan
-
-    return (current - previous) / previous * 100
-
-
-# Format growth percentage
-def format_growth(value):
-
-    if pd.isna(value):
-
-        return "N/A"
-
-    return f"{value:+.1f}%"
-
-
-# Determine whether the current period is complete
-current_available = period_available(
-    start_date,
-    end_date
-)
-
-
-# ------------------------------------------------------------
-# Calculate Year-over-Year comparison dates
-# ------------------------------------------------------------
-
-yoy_start = (
-    start_ts - pd.DateOffset(years=1)
-).date()
-
-yoy_end_ts = (
-    end_ts - pd.DateOffset(years=1)
-)
-
-# Preserve month-end alignment
-if end_ts.is_month_end:
-
-    yoy_end_ts = (
-        yoy_end_ts + pd.offsets.MonthEnd(0)
-    )
-
-yoy_end = yoy_end_ts.date()
-
-
-# ------------------------------------------------------------
-# Calculate Month-over-Month comparison dates
-# MoM is only calculated for selections within one month.
-# ------------------------------------------------------------
-
-mom_start = None
-
-mom_end = None
-
-
-if (
-    start_ts.year == end_ts.year
-    and start_ts.month == end_ts.month
-):
-
-    previous_start = (
-        start_ts - pd.DateOffset(months=1)
-    )
-
-    previous_end = (
-        end_ts - pd.DateOffset(months=1)
-    )
-
-    # Compare full months against full months
-    if end_ts.is_month_end:
-
-        previous_end = (
-            previous_end + pd.offsets.MonthEnd(0)
-        )
-
-    # Avoid comparing dates that do not exist in the
-    # previous month, unless comparing complete months
-    full_month = (
-        start_ts.day == 1
-        and end_ts.is_month_end
-    )
-
-    valid_day_alignment = (
-        previous_start.day == start_ts.day
-        and previous_end.day == end_ts.day
-    )
-
-    if full_month or valid_day_alignment:
-
-        mom_start = previous_start.date()
-
-        mom_end = previous_end.date()
-
-
-# Check historical data availability
-yoy_available = period_available(
-    yoy_start,
-    yoy_end
-)
-
-mom_available = period_available(
-    mom_start,
-    mom_end
-)
-
-
-# Retrieve total SO for a historical period
-def get_period_total(period_start, period_end):
-
-    if not period_available(period_start, period_end):
-
-        return np.nan
-
-    historical_where, historical_params = build_date_filter(
-        period_start,
-        period_end
-    )
-
-    query = f"""
-    SELECT
-        COALESCE(SUM(Units), 0) AS Total_Units
-    FROM SO
-    WHERE {historical_where}
-    """
-
-    result = run_query(
-        query,
-        historical_params,
-        data_version
-    )
-
-    return result.loc[0, "Total_Units"]
-
-
-# Retrieve model-level SO for a historical period
-def get_period_model_so(
-    period_start,
-    period_end,
-    column_name
-):
-
-    if not period_available(period_start, period_end):
-
-        return pd.DataFrame(
-            columns=["Model", column_name]
-        )
-
-    historical_where, historical_params = build_date_filter(
-        period_start,
-        period_end
-    )
-
-    query = f"""
-    SELECT
-        Model,
-        SUM(Units) AS {column_name}
-    FROM SO
-    WHERE {historical_where}
-    GROUP BY Model
-    """
-
-    return run_query(
-        query,
-        historical_params,
-        data_version
-    )
-
-
 # ============================================================
 # SECTION 6: CALCULATE SUMMARY PERFORMANCE METRICS
-# Purpose: Calculate current SO units, daily average SO,
-# model count, selected days, YoY growth, and MoM growth.
+# Purpose: Calculate total SO units, daily average SO,
+# number of models, and selected calendar days.
+# All calculations are based on the selected filters.
 # ============================================================
 
 summary_query = f"""
@@ -640,66 +338,24 @@ FROM SO
 WHERE {where_clause}
 """
 
-
 summary = run_query(
     summary_query,
     params,
     data_version
 ).iloc[0]
 
-
 # Extract summary values
 total_units = summary["Total_Units"]
-
 model_count = summary["Model_Count"]
 
-
-# Calculate number of selected calendar days
+# Calculate the number of selected calendar days
 days = (end_date - start_date).days + 1
-
 
 # Calculate average daily SO
 daily_avg = total_units / days
 
-
-# Retrieve historical SO
-prior_year_units = get_period_total(
-    yoy_start,
-    yoy_end
-)
-
-prior_month_units = get_period_total(
-    mom_start,
-    mom_end
-)
-
-
-# Calculate growth percentages
-yoy_growth = (
-    calculate_growth(
-        total_units,
-        prior_year_units
-    )
-    if current_available
-    else np.nan
-)
-
-mom_growth = (
-    calculate_growth(
-        total_units,
-        prior_month_units
-    )
-    if current_available
-    else np.nan
-)
-
-
-# ------------------------------------------------------------
-# Display original KPI cards
-# ------------------------------------------------------------
-
+# Display KPI cards
 col1, col2, col3, col4 = st.columns(4)
-
 
 col1.metric(
     "Total SO Units",
@@ -721,86 +377,35 @@ col4.metric(
     f"{days:,}"
 )
 
+# Historical KPI comparisons
 
-# ------------------------------------------------------------
-# Display historical comparison KPI cards
-# ------------------------------------------------------------
-
-col5, col6, col7, col8 = st.columns(4)
-
-
-col5.metric(
-    "Prior Year SO",
-    (
-        f"{prior_year_units:,.0f}"
-        if pd.notna(prior_year_units)
-        else "N/A"
-    )
-)
-
-col5.caption(
-    f"{yoy_start} to {yoy_end}"
-)
+def historical_total(bounds):
+    if bounds is None or not period_available(*bounds):
+        return np.nan
+    return run_query(summary_query, historical_params(*bounds), data_version).iloc[0]["Total_Units"]
 
 
-col6.metric(
-    "YoY Growth",
-    format_growth(yoy_growth)
-)
+def show_growth_card(column, label, bounds):
+    previous = historical_total(bounds)
+    change = growth(total_units, previous)
+    column.metric(label, f"{change:+.1f}%" if pd.notna(change) else "N/A")
+    if bounds:
+        column.caption(f"vs. {bounds[0]} to {bounds[1]}")
+    else:
+        column.caption("Select dates within one calendar month.")
 
 
-col7.metric(
-    "Prior Month SO",
-    (
-        f"{prior_month_units:,.0f}"
-        if pd.notna(prior_month_units)
-        else "N/A"
-    )
-)
-
-if mom_start is not None:
-
-    col7.caption(
-        f"{mom_start} to {mom_end}"
-    )
-
-else:
-
-    col7.caption(
-        "Select a comparable period within one month."
-    )
-
-
-col8.metric(
-    "MoM Growth",
-    format_growth(mom_growth)
-)
-
-
-if not current_available:
-
-    st.warning(
-        "Some selected dates have no reported data. "
-        "Growth comparisons are unavailable. "
-        "Daily averages use selected calendar days."
-    )
-
-
-st.caption(
-    "Growth is calculated using comparable calendar periods. "
-    "N/A indicates unavailable historical data, "
-    "an unsupported comparison period, or a non-positive "
-    "historical SO quantity."
-)
-
+yoy_col, mom_col = st.columns(2)
+show_growth_card(yoy_col, "YoY Growth", yoy_dates)
+show_growth_card(mom_col, "MoM Growth", mom_dates)
 
 st.divider()
 
-
 # ============================================================
 # SECTION 7: CALCULATE MODEL-LEVEL SO PERFORMANCE
-# Purpose: Calculate current and historical SO quantities,
-# daily average SO, YoY growth, and MoM growth by model.
+# Purpose: Calculate total SO units and daily average SO
+# for each model within the selected date range.
+# Multiple ASINs belonging to the same model are combined.
 # ============================================================
 
 model_query = f"""
@@ -823,171 +428,43 @@ GROUP BY Model
 ORDER BY SO_Units DESC
 """
 
-
 model_df = run_query(
     model_query,
     params,
     data_version
 )
 
-
-# Preserve current-period model results for comparison chart
-current_model_df = model_df.copy()
-
-
-# Retrieve prior-year model performance
-yoy_model_df = get_period_model_so(
-    yoy_start,
-    yoy_end,
-    "Prior_Year_SO"
-)
-
-
-# Retrieve prior-month model performance
-mom_model_df = get_period_model_so(
-    mom_start,
-    mom_end,
-    "Prior_Month_SO"
-)
-
-
-# Merge historical model results
-model_df = model_df.merge(
-    yoy_model_df,
-    on="Model",
-    how="outer"
-)
-
-model_df = model_df.merge(
-    mom_model_df,
-    on="Model",
-    how="outer"
-)
-
-
-# Include selected models with no recorded sales
-if selected_models:
-
-    model_df = pd.DataFrame(
-        {"Model": selected_models}
-    ).merge(
-        model_df,
-        on="Model",
-        how="left"
-    )
-
-
-# Fill missing current SO for historical-only models
-model_df["SO_Units"] = pd.to_numeric(
-    model_df["SO_Units"],
-    errors="coerce"
-).fillna(0)
-
-
-# Recalculate daily average SO
-model_df["Daily_Avg_SO"] = (
-    model_df["SO_Units"] / days
-).round(2)
-
-
-# Fill missing historical values only if the
-# corresponding historical period is available
-for column, available in [
-    ("Prior_Year_SO", yoy_available),
-    ("Prior_Month_SO", mom_available)
-]:
-
-    model_df[column] = pd.to_numeric(
-        model_df[column],
-        errors="coerce"
-    )
-
-    if available:
-
-        model_df[column] = (
-            model_df[column].fillna(0)
-        )
-
+# Add historical units and growth to the model summary.
+# Keep the original model_df for the existing comparison chart.
+model_growth_df = model_df.copy()
+for label, bounds in [("YoY", yoy_dates), ("MoM", mom_dates)]:
+    prior_col = f"{label}_Prior_SO"
+    growth_col = f"{label}_Growth"
+    if bounds is not None and period_available(*bounds):
+        prior = run_query(f"""
+            SELECT Model, SUM(Units) AS {prior_col}
+            FROM SO WHERE {where_clause} GROUP BY Model
+        """, historical_params(*bounds), data_version)
+        model_growth_df = model_growth_df.merge(prior, on="Model", how="outer")
+        model_growth_df[prior_col] = model_growth_df[prior_col].fillna(0)
+        model_growth_df["SO_Units"] = model_growth_df["SO_Units"].fillna(0)
+        model_growth_df["Daily_Avg_SO"] = model_growth_df["Daily_Avg_SO"].fillna(0)
+        model_growth_df[growth_col] = [growth(a, b) for a, b in zip(
+            model_growth_df["SO_Units"], model_growth_df[prior_col])]
     else:
-
-        model_df[column] = np.nan
-
-
-# Calculate model-level YoY growth
-model_df["YoY_Growth"] = np.nan
-
-if current_available and yoy_available:
-
-    valid_yoy = model_df["Prior_Year_SO"] > 0
-
-    model_df.loc[
-        valid_yoy,
-        "YoY_Growth"
-    ] = (
-        (
-            model_df.loc[valid_yoy, "SO_Units"]
-            - model_df.loc[valid_yoy, "Prior_Year_SO"]
-        )
-        / model_df.loc[valid_yoy, "Prior_Year_SO"]
-        * 100
-    )
-
-
-# Calculate model-level MoM growth
-model_df["MoM_Growth"] = np.nan
-
-if current_available and mom_available:
-
-    valid_mom = model_df["Prior_Month_SO"] > 0
-
-    model_df.loc[
-        valid_mom,
-        "MoM_Growth"
-    ] = (
-        (
-            model_df.loc[valid_mom, "SO_Units"]
-            - model_df.loc[valid_mom, "Prior_Month_SO"]
-        )
-        / model_df.loc[valid_mom, "Prior_Month_SO"]
-        * 100
-    )
-
-
-# Round growth percentages
-model_df["YoY_Growth"] = (
-    model_df["YoY_Growth"].round(2)
-)
-
-model_df["MoM_Growth"] = (
-    model_df["MoM_Growth"].round(2)
-)
-
-
-# Reorder model summary columns
-model_df = model_df[
-    [
-        "Model",
-        "SO_Units",
-        "Daily_Avg_SO",
-        "Prior_Year_SO",
-        "YoY_Growth",
-        "Prior_Month_SO",
-        "MoM_Growth"
-    ]
-]
-
-
-# Sort models by current SO
-model_df = model_df.sort_values(
-    "SO_Units",
-    ascending=False
-).reset_index(drop=True)
-
+        model_growth_df[prior_col] = np.nan
+        model_growth_df[growth_col] = np.nan
+# A model added by the second merge had no rows in the first period.
+for label, bounds in [("YoY", yoy_dates), ("MoM", mom_dates)]:
+    if bounds is not None and period_available(*bounds):
+        model_growth_df[f"{label}_Prior_SO"] = model_growth_df[f"{label}_Prior_SO"].fillna(0)
+model_growth_df = model_growth_df.sort_values("SO_Units", ascending=False)
 
 # ============================================================
 # SECTION 8: CREATE OVERALL SO TREND GRAPH
-# Purpose: Visualize total SO performance based on the
-# selected date range and time granularity.
+# Purpose: Visualize total SO performance over time.
+# The graph automatically responds to date selections,
+# model selections, sales metrics, and time granularity.
 # ============================================================
 
 trend_query = f"""
@@ -1004,16 +481,13 @@ GROUP BY Period
 ORDER BY Period
 """
 
-
 trend_df = run_query(
     trend_query,
     params,
     data_version
 )
 
-
 st.subheader("Overall SO Trend")
-
 
 fig = px.line(
     trend_df,
@@ -1022,397 +496,104 @@ fig = px.line(
     markers=True,
     labels={
         "Period": "Date",
-        "SO": "SO Units"
+        "SO": f"SO {metric}"
     }
 )
-
-
-fig.update_traces(
-    line=dict(width=2.5)
-)
-
 
 fig.update_layout(
     template="plotly_white",
     hovermode="x unified",
-    height=400,
-    yaxis_tickformat=","
+    height=400
 )
-
 
 st.plotly_chart(
     fig,
-    use_container_width=True,
-    key="overall_so_trend"
+    use_container_width=True
 )
 
-
 # ============================================================
-# SECTION 8A: MONTHLY YEAR-OVER-YEAR COMPARISON
-# Purpose: Compare complete calendar months between the
-# selected end-date year and the previous year.
+# SECTION 8A: MONTHLY YOY COMPARISON INCLUDING LATEST MTD
 # ============================================================
-
 st.subheader("Monthly SO — Year-over-Year Comparison")
-
-
-comparison_year = end_date.year
-
-previous_year = comparison_year - 1
-
-
-st.caption(
-    f"Comparing {previous_year} and {comparison_year}. "
-    "This chart uses complete months through the selected "
-    "end date and is independent of the start-date filter."
-)
-
-
-# Determine historical query date range
-monthly_start = pd.Timestamp(
-    year=previous_year,
-    month=1,
-    day=1
-).date()
-
-monthly_end = end_date
-
-
-monthly_where, monthly_params = build_date_filter(
-    monthly_start,
-    monthly_end
-)
-
-
-# Retrieve monthly SO
-monthly_query = f"""
-SELECT
-    DATE_TRUNC('month', Date) AS Month_Start,
-    SUM(Units) AS SO_Units
-
-FROM SO
-
-WHERE {monthly_where}
-
-GROUP BY Month_Start
-
-ORDER BY Month_Start
-"""
-
-
-monthly_raw_df = run_query(
-    monthly_query,
-    monthly_params,
-    data_version
-)
-
-
-monthly_raw_df["Month_Start"] = pd.to_datetime(
-    monthly_raw_df["Month_Start"]
-)
-
-
-monthly_lookup = monthly_raw_df.set_index(
-    "Month_Start"
-)["SO_Units"]
-
-
-# Generate complete and comparable months
-monthly_records = []
-
-
-for month_number in range(1, 13):
-
-    current_month_start = pd.Timestamp(
-        year=comparison_year,
-        month=month_number,
-        day=1
-    )
-
-    current_month_end = (
-        current_month_start
-        + pd.offsets.MonthEnd(0)
-    )
-
-    # Exclude incomplete and future months
-    if current_month_end.date() > end_date:
-
-        continue
-
-    for year in [previous_year, comparison_year]:
-
-        month_start = pd.Timestamp(
-            year=year,
-            month=month_number,
-            day=1
-        )
-
-        month_end = (
-            month_start
-            + pd.offsets.MonthEnd(0)
-        )
-
-        if period_available(
-            month_start,
-            month_end
-        ):
-
-            month_units = monthly_lookup.get(
-                month_start,
-                0
-            )
-
-        else:
-
-            month_units = np.nan
-
-        monthly_records.append(
-            {
-                "Year": str(year),
-                "Month_Number": month_number,
-                "Month": month_start.strftime("%b"),
-                "SO_Units": month_units
-            }
-        )
-
-
-monthly_df = pd.DataFrame(
-    monthly_records,
-    columns=[
-        "Year",
-        "Month_Number",
-        "Month",
-        "SO_Units"
-    ]
-)
-
-
-month_order = [
-    "Jan", "Feb", "Mar", "Apr",
-    "May", "Jun", "Jul", "Aug",
-    "Sep", "Oct", "Nov", "Dec"
-]
-
-
-if not monthly_df.empty and monthly_df["SO_Units"].notna().any():
-
-    monthly_fig = px.bar(
-        monthly_df,
-        x="Month",
-        y="SO_Units",
-        color="Year",
-        barmode="group",
-        category_orders={
-            "Month": month_order,
-            "Year": [
-                str(previous_year),
-                str(comparison_year)
-            ]
-        },
-        color_discrete_map={
-            str(previous_year): "#94A3B8",
-            str(comparison_year): "#0D9488"
-        },
-        labels={
-            "Month": "Month",
-            "SO_Units": "SO Units",
-            "Year": "Year"
-        }
-    )
-
-    monthly_fig.update_layout(
-        template="plotly_white",
-        hovermode="x unified",
-        height=420,
-        yaxis_tickformat=",",
-        legend_title_text=""
-    )
-
-    monthly_fig.update_traces(
-        hovertemplate=(
-            "%{y:,.0f} units"
-            "<extra>%{fullData.name}</extra>"
-        )
-    )
-
-    st.plotly_chart(
-        monthly_fig,
-        use_container_width=True,
-        key="monthly_yoy_comparison"
-    )
-
-
-    # --------------------------------------------------------
-    # Monthly YoY and MoM summary table
-    # --------------------------------------------------------
-
-    monthly_pivot = monthly_df.pivot(
-        index="Month_Number",
-        columns="Year",
-        values="SO_Units"
-    )
-
-    monthly_pivot = monthly_pivot.reindex(
-        columns=[
-            str(previous_year),
-            str(comparison_year)
-        ]
-    ).sort_index()
-
-    monthly_pivot["YoY_Growth"] = [
-        calculate_growth(current, previous)
-        for current, previous in zip(
-            monthly_pivot[str(comparison_year)],
-            monthly_pivot[str(previous_year)]
-        )
-    ]
-
-    # Calculate monthly MoM using the immediately
-    # preceding calendar month
-    previous_month_values = []
-
-    for month_number in monthly_pivot.index:
-
-        month_start = pd.Timestamp(
-            year=comparison_year,
-            month=int(month_number),
-            day=1
-        )
-
-        previous_month_start = (
-            month_start - pd.DateOffset(months=1)
-        )
-
-        previous_month_end = (
-            previous_month_start
-            + pd.offsets.MonthEnd(0)
-        )
-
-        if period_available(
-            previous_month_start,
-            previous_month_end
-        ):
-
-            previous_month_units = monthly_lookup.get(
-                previous_month_start,
-                0
-            )
-
-        else:
-
-            previous_month_units = np.nan
-
-        previous_month_values.append(
-            previous_month_units
-        )
-
-    monthly_pivot["Prior_Month_SO"] = (
-        previous_month_values
-    )
-
-    monthly_pivot["MoM_Growth"] = [
-        calculate_growth(current, previous)
-        for current, previous in zip(
-            monthly_pivot[str(comparison_year)],
-            monthly_pivot["Prior_Month_SO"]
-        )
-    ]
-
-    monthly_pivot = monthly_pivot.reset_index()
-
-    monthly_pivot["Month"] = (
-        monthly_pivot["Month_Number"]
-        .map(
-            {
-                i + 1: month
-                for i, month in enumerate(month_order)
-            }
-        )
-    )
-
-    monthly_pivot = monthly_pivot[
-        [
-            "Month",
-            str(previous_year),
-            str(comparison_year),
-            "YoY_Growth",
-            "Prior_Month_SO",
-            "MoM_Growth"
-        ]
-    ]
-
-    with st.expander(
-        "View Monthly YoY and MoM Summary",
-        expanded=False
-    ):
-
-        st.dataframe(
-            monthly_pivot,
-            use_container_width=True,
-            hide_index=True,
-            column_config={
-                str(previous_year):
-                    st.column_config.NumberColumn(
-                        f"{previous_year} SO",
-                        format="%d"
-                    ),
-
-                str(comparison_year):
-                    st.column_config.NumberColumn(
-                        f"{comparison_year} SO",
-                        format="%d"
-                    ),
-
-                "YoY_Growth":
-                    st.column_config.NumberColumn(
-                        "YoY %",
-                        format="%.2f%%"
-                    ),
-
-                "Prior_Month_SO":
-                    st.column_config.NumberColumn(
-                        "Prior Month SO",
-                        format="%d"
-                    ),
-
-                "MoM_Growth":
-                    st.column_config.NumberColumn(
-                        "MoM %",
-                        format="%.2f%%"
-                    )
-            }
-        )
-
-        st.download_button(
-            label="Download Monthly Comparison",
-            data=monthly_pivot.to_csv(
-                index=False
-            ).encode("utf-8-sig"),
-            file_name=(
-                f"Monthly_SO_Comparison_"
-                f"{previous_year}_{comparison_year}.csv"
-            ),
-            mime="text/csv"
-        )
-
-else:
-
-    st.info(
-        "No complete monthly data is available "
-        "for the comparison chart."
-    )
-
-
-
+cutoff = pd.Timestamp(max_date)
+year = cutoff.year
+prior_year = year - 1
+st.caption(f"Data through {cutoff:%m/%d/%Y}. Both date filters are ignored for this chart; all product filters apply.")
+
+# Retrieve daily totals once, including the prior year's full month.
+first = pd.Timestamp(year=prior_year, month=1, day=1)
+monthly_daily = run_query(f"""
+    SELECT CAST(Date AS DATE) AS SO_Date, SUM(Units) AS SO
+    FROM SO WHERE {where_clause}
+    GROUP BY SO_Date ORDER BY SO_Date
+""", historical_params(first.date(), cutoff.date()), data_version)
+monthly_daily = monthly_daily.set_index(pd.to_datetime(monthly_daily['SO_Date']))['SO']
+reported = run_query("SELECT DISTINCT CAST(Date AS DATE) AS SO_Date FROM SO", [], data_version)
+reported_index = pd.DatetimeIndex(pd.to_datetime(reported['SO_Date']))
+
+def monthly_total(a, b):
+    dates = pd.date_range(a, b, freq='D')
+    if not dates.isin(reported_index).all():
+        return np.nan
+    return float(monthly_daily.reindex(dates, fill_value=0).sum())
+
+records = []
+for m in range(1, cutoff.month + 1):
+    a = pd.Timestamp(year=year, month=m, day=1)
+    full_end = a + pd.offsets.MonthEnd(0)
+    b = min(full_end, cutoff)
+    partial = b < full_end
+    p = a - pd.DateOffset(years=1)
+    p_end = p + pd.offsets.MonthEnd(0)
+    p_mtd_end = p.replace(day=min(b.day, p_end.day)) if partial else p_end
+    prev = a - pd.DateOffset(months=1)
+    prev_end = prev + pd.offsets.MonthEnd(0)
+    prev_cmp = prev.replace(day=min(b.day, prev_end.day)) if partial else prev_end
+    current = monthly_total(a, b)
+    full = monthly_total(p, p_end)
+    comparable = monthly_total(p, p_mtd_end)
+    mom = monthly_total(prev, prev_cmp) if not partial or prev_cmp.day == b.day else np.nan
+    records.append(dict(Month=a.strftime('%b'), Prior_Full=full, Prior_Comparable=comparable,
+                        Current=current, YoY=growth(current, comparable), Prior_Month=mom,
+                        MoM=growth(current, mom), Achievement=current/full*100 if pd.notna(full) and full>0 else np.nan,
+                        Partial=partial, Through=b.strftime('%Y-%m-%d'), Day=b.day))
+monthly_df = pd.DataFrame(records)
+# Numeric positions ensure the MTD marker aligns exactly with the prior-year bar.
+x = np.arange(len(monthly_df))
+fig = go.Figure()
+fig.add_bar(x=x-.19, y=monthly_df.Prior_Full, width=.34, name=f'{prior_year} Full Month', marker_color='#94A3B8', customdata=monthly_df.Month, hovertemplate='%{customdata}: %{y:,.0f}<extra>%{fullData.name}</extra>')
+fig.add_bar(x=x+.19, y=monthly_df.Current, width=.34, name=f'{year} SO', marker_color='#0D9488', text=[f'1–{r.Day}' if r.Partial else '' for r in monthly_df.itertuples()], textposition='outside', customdata=monthly_df.Month, hovertemplate='%{customdata}: %{y:,.0f}<extra>%{fullData.name}</extra>')
+if not cutoff.is_month_end:
+    r = monthly_df.iloc[-1]
+    if pd.notna(r.Prior_Comparable):
+        fig.add_bar(x=[x[-1]-.19], y=[r.Prior_Comparable], width=.34, name=f'{prior_year} Comparable MTD', marker_color='#475569', hovertemplate=f'{r.Month} 1–{cutoff.day}: %{{y:,.0f}}<extra>%{{fullData.name}}</extra>')
+        fig.add_annotation(x=x[-1]-.19, y=r.Prior_Comparable, text=f'1–{cutoff.day}: {r.Prior_Comparable:,.0f}', showarrow=True, ax=-35, ay=-30)
+fig.update_layout(template='plotly_white', barmode='overlay', height=500, yaxis_tickformat=',', yaxis_title='SO Units', xaxis=dict(tickmode='array', tickvals=x, ticktext=monthly_df.Month.tolist()), legend=dict(orientation='h', y=1.12), margin=dict(t=85))
+st.plotly_chart(fig, use_container_width=True, key='monthly_yoy_comparison')
+if not cutoff.is_month_end:
+    r = monthly_df.iloc[-1]
+    st.markdown(f'#### {cutoff:%B %Y} — MTD through day {cutoff.day}')
+    cols = st.columns(4)
+    def fmt(v, pct=False):
+        return ('N/A' if pd.isna(v) else (f'{v:.1f}%' if pct else f'{v:,.0f}'))
+    cols[0].metric(f'{prior_year} Full Month', fmt(r.Prior_Full))
+    cols[1].metric(f'{prior_year} Comparable MTD', fmt(r.Prior_Comparable))
+    cols[2].metric(f'{year} MTD', fmt(r.Current), delta=f'{r.YoY:+.1f}%' if pd.notna(r.YoY) else None)
+    cols[3].metric('vs. Prior Year Full Month', fmt(r.Achievement, True))
+    st.caption('YoY compares matching calendar days. Missing globally reported dates produce N/A.')
+with st.expander('View Monthly YoY and MoM Summary'):
+    table = monthly_df.drop(columns=['Partial','Day']).rename(columns={'Prior_Full':f'{prior_year} Full Month SO','Prior_Comparable':f'{prior_year} Comparable SO','Current':f'{year} SO','YoY':'YoY %','MoM':'MoM %','Prior_Month':'Prior Month SO','Achievement':'vs. Prior Year Full Month %','Through':'Data Through'})
+    st.dataframe(table, hide_index=True, use_container_width=True, column_config={c:st.column_config.NumberColumn(c, format='%.2f%%') for c in ['YoY %','MoM %','vs. Prior Year Full Month %']})
+    st.download_button('Download Monthly Comparison', table.to_csv(index=False).encode('utf-8-sig'), f'Monthly_SO_{prior_year}_{year}.csv', 'text/csv')
 
 # ============================================================
 # SECTION 9: CREATE MODEL COMPARISON GRAPH
 # Purpose: Compare SO performance across selected models.
-# If no models are selected, display the current top 10.
+# If no models are selected, display the top 10 models
+# based on the selected sales metric.
 # ============================================================
 
 st.subheader("SO Trend by Model")
-
 
 # Determine which models to display
 if selected_models:
@@ -1421,16 +602,17 @@ if selected_models:
 
 else:
 
+    sort_column = (
+        "SO_Units"
+    )
+
     chart_models = (
-        current_model_df
-        .sort_values(
-            "SO_Units",
-            ascending=False
-        )["Model"]
+        model_df
+        .sort_values(sort_column, ascending=False)
+        ["Model"]
         .head(10)
         .tolist()
     )
-
 
 # Generate model comparison chart
 if chart_models:
@@ -1462,230 +644,89 @@ if chart_models:
         data_version
     )
 
-    if not comparison_df.empty:
+    fig = px.line(
+        comparison_df,
+        x="Period",
+        y="SO",
+        color="Model",
+        markers=True,
+        labels={
+            "Period": "Date",
+            "SO": f"SO {metric}"
+        }
+    )
 
-        fig = px.line(
-            comparison_df,
-            x="Period",
-            y="SO",
-            color="Model",
-            markers=True,
-            labels={
-                "Period": "Date",
-                "SO": "SO Units"
-            }
-        )
+    fig.update_layout(
+        template="plotly_white",
+        hovermode="x unified",
+        height=500
+    )
 
-        fig.update_layout(
-            template="plotly_white",
-            hovermode="x unified",
-            height=500,
-            yaxis_tickformat=","
-        )
+    st.plotly_chart(
+        fig,
+        use_container_width=True
+    )
 
-        st.plotly_chart(
-            fig,
-            use_container_width=True,
-            key="model_comparison_trend"
-        )
-
-        if not selected_models:
-
-            st.caption(
-                "Showing the top 10 models "
-                "based on current SO units."
-            )
-
-    else:
-
-        st.info(
-            "No model sales found for the selected period."
-        )
+    if not selected_models:
+        st.caption("Showing the top 10 models.")
 
 else:
 
-    st.info(
-        "No models found for the selected filters."
-    )
-
-
+    st.info("No models found for the selected filters.")
+    
 # ============================================================
 # SECTION 10: DISPLAY MODEL PERFORMANCE SUMMARY
-# Purpose: Display current SO, daily average SO, historical
-# SO, YoY growth, and MoM growth in a sortable table.
+# Purpose: Display total SO units and daily average SO
+# for each model in an interactive, sortable table.
+# Allow users to export the results to CSV.
 # ============================================================
 
 st.subheader("Model Performance Summary")
 
-
-st.caption(
-    "Includes current-period and historical models. "
-    "Growth percentages use the comparison periods "
-    "shown in the KPI section."
-)
-
-
-# ------------------------------------------------------------
-# Configure table sorting
-# ------------------------------------------------------------
-
-sort_options = {
-    "SO Units": "SO_Units",
-    "Daily Average SO": "Daily_Avg_SO",
-    "Prior Year SO": "Prior_Year_SO",
-    "YoY Growth": "YoY_Growth",
-    "Prior Month SO": "Prior_Month_SO",
-    "MoM Growth": "MoM_Growth",
-    "Model Name": "Model"
-}
-
-
-sort_col1, sort_col2 = st.columns(2)
-
-
-with sort_col1:
-
-    selected_sort = st.selectbox(
-        "Sort Model Summary By",
-        options=list(sort_options.keys()),
-        index=0
-    )
-
-
-with sort_col2:
-
-    sort_direction = st.selectbox(
-        "Sort Direction",
-        ["Descending", "Ascending"],
-        index=0
-    )
-
-
-model_display_df = model_df.sort_values(
-    sort_options[selected_sort],
-    ascending=(sort_direction == "Ascending"),
-    na_position="last"
-).reset_index(drop=True)
-
-
-# ------------------------------------------------------------
-# Apply conditional formatting to growth percentages
-# ------------------------------------------------------------
-
-def growth_color(value):
-
-    if pd.isna(value):
-
-        return "color: #94A3B8"
-
-    if value > 0:
-
-        return "color: #16A34A; font-weight: bold"
-
-    if value < 0:
-
-        return "color: #DC2626; font-weight: bold"
-
-    return ""
-
-
-styled_model_df = (
-    model_display_df.style
-    .map(
-        growth_color,
-        subset=[
-            "YoY_Growth",
-            "MoM_Growth"
-        ]
-    )
-)
-
-
-# ------------------------------------------------------------
-# Display model summary
-# ------------------------------------------------------------
-
 st.dataframe(
-    styled_model_df,
+    model_growth_df,
     use_container_width=True,
     hide_index=True,
     height=450,
     column_config={
+        "Model": "Model",
 
-        "Model":
-            st.column_config.TextColumn(
-                "Model",
-                pinned=True
-            ),
+        "SO_Units": st.column_config.NumberColumn(
+            "SO Units",
+            format="%d"
+        ),
 
-        "SO_Units":
-            st.column_config.NumberColumn(
-                "SO Units",
-                format="%d"
-            ),
-
-        "Daily_Avg_SO":
-            st.column_config.NumberColumn(
-                "Daily Average SO",
-                format="%.2f"
-            ),
-
-        "Prior_Year_SO":
-            st.column_config.NumberColumn(
-                "Prior Year SO",
-                format="%d"
-            ),
-
-        "YoY_Growth":
-            st.column_config.NumberColumn(
-                "YoY %",
-                format="%.2f%%"
-            ),
-
-        "Prior_Month_SO":
-            st.column_config.NumberColumn(
-                "Prior Month SO",
-                format="%d"
-            ),
-
-        "MoM_Growth":
-            st.column_config.NumberColumn(
-                "MoM %",
-                format="%.2f%%"
-            )
+        "Daily_Avg_SO": st.column_config.NumberColumn(
+            "Daily Average SO",
+            format="%.2f"
+        ),
+        "YoY_Prior_SO": st.column_config.NumberColumn("Prior Year SO", format="%d"),
+        "YoY_Growth": st.column_config.NumberColumn("YoY %", format="%.1f%%"),
+        "MoM_Prior_SO": st.column_config.NumberColumn("Prior Month SO", format="%d"),
+        "MoM_Growth": st.column_config.NumberColumn("MoM %", format="%.1f%%")
     }
 )
-
 
 # Download model-level SO results
 st.download_button(
     label="Download Model Summary",
-    data=model_display_df.to_csv(
-        index=False
-    ).encode("utf-8-sig"),
-    file_name=(
-        f"SO_Model_Summary_"
-        f"{start_date}_{end_date}.csv"
-    ),
+    data=model_growth_df.to_csv(index=False).encode("utf-8-sig"),
+    file_name=f"SO_Model_Summary_{start_date}_{end_date}.csv",
     mime="text/csv"
 )
 
-
 # ============================================================
 # SECTION 11: CREATE DAILY SO BREAKDOWN BY MODEL
-# Purpose: Display daily SO units for each model within
-# the selected date range, regardless of graph granularity.
-# Include total SO, daily average SO, and grand total row.
+# Purpose: Display daily SO units for each model within the
+# selected date range, regardless of the graph granularity.
+# Include total SO, daily average SO, and a grand total row.
 # ============================================================
 
 st.subheader("Daily SO Breakdown by Model")
 
-
 st.caption(
-    f"Daily sell-out quantities from "
-    f"{start_date} to {end_date}"
+    f"Daily sell-out quantities from {start_date} to {end_date}"
 )
-
 
 # Retrieve daily SO quantities for each model
 daily_query = f"""
@@ -1703,27 +744,16 @@ GROUP BY Model, SO_Date
 ORDER BY Model, SO_Date
 """
 
-
 daily_df = run_query(
     daily_query,
     params,
     data_version
 )
 
-
 # Convert dates into datetime format
 daily_df["SO_Date"] = pd.to_datetime(
     daily_df["SO_Date"]
 )
-
-
-# Generate all dates within the selected period
-all_dates = pd.date_range(
-    start=start_date,
-    end=end_date,
-    freq="D"
-)
-
 
 # Create daily pivot table
 pivot_df = daily_df.pivot_table(
@@ -1734,6 +764,12 @@ pivot_df = daily_df.pivot_table(
     fill_value=0
 )
 
+# Generate all dates within the selected period
+all_dates = pd.date_range(
+    start=start_date,
+    end=end_date,
+    freq="D"
+)
 
 # Include dates without recorded sales
 pivot_df = pivot_df.reindex(
@@ -1741,24 +777,18 @@ pivot_df = pivot_df.reindex(
     fill_value=0
 )
 
-
 # Format date column headers
 pivot_df.columns = pivot_df.columns.strftime(
     "%Y-%m-%d"
 )
 
-
 # Calculate total SO for each model
-pivot_df["Total"] = pivot_df.sum(
-    axis=1
-)
-
+pivot_df["Total"] = pivot_df.sum(axis=1)
 
 # Calculate daily average SO
 pivot_df["Daily Avg."] = (
     pivot_df["Total"] / len(all_dates)
 ).round(2)
-
 
 # Sort models by total SO in descending order
 pivot_df = pivot_df.sort_values(
@@ -1766,66 +796,40 @@ pivot_df = pivot_df.sort_values(
     ascending=False
 )
 
-
 # Add grand total row
-grand_total = pivot_df.sum(
-    axis=0
-)
-
-grand_total["Daily Avg."] = round(
-    grand_total["Total"] / len(all_dates),
-    2
-)
-
-pivot_df.loc["Grand Total"] = grand_total
-
+pivot_df.loc["Grand Total"] = pivot_df.sum(axis=0)
 
 # Convert model index into a regular column
-pivot_df.index.name = "Model"
-
 pivot_df = pivot_df.reset_index()
-
 
 # Remove column index name
 pivot_df.columns.name = None
 
-
 # Configure daily columns to display whole numbers
 column_config = {
-
     date.strftime("%Y-%m-%d"):
-
         st.column_config.NumberColumn(
             date.strftime("%m/%d/%Y"),
             format="%d"
         )
-
     for date in all_dates
 }
 
-
 # Configure summary columns
-column_config["Model"] = (
-    st.column_config.TextColumn(
-        "Model",
-        pinned=True
-    )
+column_config["Model"] = st.column_config.TextColumn(
+    "Model",
+    pinned=True
 )
 
-column_config["Total"] = (
-    st.column_config.NumberColumn(
-        "Total SO",
-        format="%d"
-    )
+column_config["Total"] = st.column_config.NumberColumn(
+    "Total SO",
+    format="%d"
 )
 
-column_config["Daily Avg."] = (
-    st.column_config.NumberColumn(
-        "Daily Avg. SO",
-        format="%.2f"
-    )
+column_config["Daily Avg."] = st.column_config.NumberColumn(
+    "Daily Avg. SO",
+    format="%.2f"
 )
-
 
 # Display interactive daily SO table
 st.dataframe(
@@ -1836,31 +840,12 @@ st.dataframe(
     column_config=column_config
 )
 
-
 # Download daily SO breakdown
 st.download_button(
     label="Download Daily SO Breakdown",
-    data=pivot_df.to_csv(
-        index=False
-    ).encode("utf-8-sig"),
-    file_name=(
-        f"Daily_SO_{start_date}_{end_date}.csv"
-    ),
+    data=pivot_df.to_csv(index=False).encode("utf-8-sig"),
+    file_name=f"Daily_SO_{start_date}_{end_date}.csv",
     mime="text/csv"
 )
 
-
-# ============================================================
-# END OF DASHBOARD
-# ============================================================
-
-st.divider()
-
-st.caption(
-    f"Data available from {min_date} to {max_date} | "
-    "SO Analytics Dashboard"
-)
-
-
-# Run in PowerShell:
-# & "$env:USERPROFILE\miniconda3\python.exe" -m streamlit run app.py
+## run termial with: & "$env:USERPROFILE\miniconda3\python.exe" -m streamlit run app.py
