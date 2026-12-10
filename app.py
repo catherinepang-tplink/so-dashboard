@@ -77,7 +77,7 @@ def run_query(query, params, data_version):
 
 
 # Use the file modification time to identify data updates
-data_version = DATA_PATH.stat().st_mtime_ns
+data_version = (str(DATA_PATH), DATA_PATH.stat().st_mtime_ns)
 
 # ============================================================
 # SECTION 3: RETRIEVE DASHBOARD FILTER OPTIONS
@@ -506,10 +506,29 @@ fig.update_layout(
     height=400
 )
 
+# Draggable SO quantity labels above each trend point.
+for row in trend_df.itertuples(index=False):
+    if pd.notna(row.SO):
+        fig.add_annotation(
+            x=row.Period, y=row.SO,
+            text=f"{row.SO:,.0f}",
+            showarrow=False, yanchor="bottom", yshift=8,
+            font=dict(size=11)
+        )
+
+trend_values = trend_df["SO"].dropna().astype(float)
+if not trend_values.empty:
+    lo, hi = trend_values.min(), trend_values.max()
+    span = max(hi - lo, abs(hi) * 0.1, 1)
+    fig.update_yaxes(range=[lo - 0.10 * span, hi + 0.22 * span])
+
 st.plotly_chart(
     fig,
-    use_container_width=True
+    use_container_width=True,
+    key="overall_so_trend",
+    config={"edits": {"annotationPosition": True, "annotationTail": True}}
 )
+st.caption("Drag data labels to reposition them. Positions may reset when filters change or the page reloads.")
 
 # ============================================================
 # SECTION 8A: MONTHLY YOY COMPARISON INCLUDING LATEST MTD
@@ -522,20 +541,28 @@ st.caption(f"Data through {cutoff:%m/%d/%Y}. Both date filters are ignored for t
 
 # Retrieve daily totals once, including the prior year's full month.
 first = pd.Timestamp(year=prior_year, month=1, day=1)
+schema = run_query("DESCRIBE SO", [], data_version)
+has_revenue = "Revenue" in schema["column_name"].tolist()
+revenue_sql = ", SUM(Revenue) AS Revenue, COUNT(*) - COUNT(Revenue) AS Missing_Revenue" if has_revenue else ""
 monthly_daily = run_query(f"""
-    SELECT CAST(Date AS DATE) AS SO_Date, SUM(Units) AS SO
+    SELECT CAST(Date AS DATE) AS SO_Date, SUM(Units) AS SO {revenue_sql}
     FROM SO WHERE {where_clause}
     GROUP BY SO_Date ORDER BY SO_Date
 """, historical_params(first.date(), cutoff.date()), data_version)
-monthly_daily = monthly_daily.set_index(pd.to_datetime(monthly_daily['SO_Date']))['SO']
+monthly_daily = monthly_daily.set_index(pd.to_datetime(monthly_daily['SO_Date']))
 reported = run_query("SELECT DISTINCT CAST(Date AS DATE) AS SO_Date FROM SO", [], data_version)
 reported_index = pd.DatetimeIndex(pd.to_datetime(reported['SO_Date']))
 
-def monthly_total(a, b):
+def monthly_total(a, b, column="SO"):
     dates = pd.date_range(a, b, freq='D')
     if not dates.isin(reported_index).all():
         return np.nan
-    return float(monthly_daily.reindex(dates, fill_value=0).sum())
+    if column not in monthly_daily.columns:
+        return np.nan
+    selected = monthly_daily.reindex(dates, fill_value=0)
+    if column == "Revenue" and selected["Missing_Revenue"].sum() > 0:
+        return np.nan
+    return float(selected[column].sum(min_count=1))
 
 records = []
 for m in range(1, cutoff.month + 1):
@@ -556,6 +583,9 @@ for m in range(1, cutoff.month + 1):
     records.append(dict(Month=a.strftime('%b'), Prior_Full=full, Prior_Comparable=comparable,
                         Current=current, YoY=growth(current, comparable), Prior_Month=mom,
                         MoM=growth(current, mom), Achievement=current/full*100 if pd.notna(full) and full>0 else np.nan,
+                        Prior_Revenue=monthly_total(p, p_end, "Revenue"),
+                        Prior_MTD_Revenue=monthly_total(p, p_mtd_end, "Revenue"),
+                        Current_Revenue=monthly_total(a, b, "Revenue"),
                         Partial=partial, Through=b.strftime('%Y-%m-%d'), Day=b.day))
 monthly_df = pd.DataFrame(records)
 # Numeric positions ensure the MTD marker aligns exactly with the prior-year bar.
@@ -582,6 +612,42 @@ if finite.size:
     lo, hi = min(0, finite.min()), max(0, finite.max())
     span = max(hi-lo, 1)
     fig.update_yaxes(range=[lo - .08*span if lo < 0 else 0, hi + .16*span])
+# Revenue lines use an independent dollar axis; annotations remain draggable.
+if has_revenue:
+    for column, offset, color, dash, name in [
+        ('Prior_Revenue', -.19, '#52647D', 'dash', f'{prior_year} Revenue'),
+        ('Current_Revenue', .19, '#D97706', 'solid', f'{year} Revenue')
+    ]:
+        fig.add_scatter(x=x+offset, y=monthly_df[column], yaxis='y2',
+                        mode='lines+markers', name=name, connectgaps=False,
+                        line=dict(color=color, width=2.5, dash=dash),
+                        marker=dict(size=7), customdata=monthly_df.Month,
+                        hovertemplate='%{customdata}: $%{y:,.2f}<extra>%{fullData.name}</extra>')
+        for i, r in enumerate(monthly_df.itertuples()):
+            value = getattr(r, column)
+            if pd.notna(value):
+                suffix = f'<br>1–{r.Day}' if r.Partial and column == 'Current_Revenue' else ''
+                fig.add_annotation(x=i+offset, y=value, yref='y2',
+                                   text=f'${value:,.0f}{suffix}', showarrow=False,
+                                   yanchor='bottom', yshift=12, font=dict(size=11, color=color))
+    if not cutoff.is_month_end and pd.notna(monthly_df.iloc[-1].Prior_MTD_Revenue):
+        value = monthly_df.iloc[-1].Prior_MTD_Revenue
+        fig.add_scatter(x=[x[-1]-.19], y=[value], yaxis='y2', mode='markers',
+                        name=f'{prior_year} Revenue MTD', marker=dict(color='#52647D', size=10, symbol='diamond'),
+                        hovertemplate=f'1–{cutoff.day}: $%{{y:,.2f}}<extra></extra>')
+        fig.add_annotation(x=x[-1]-.19, y=value, yref='y2',
+                           text=f'1–{cutoff.day}: ${value:,.0f}', showarrow=True,
+                           arrowhead=0, ax=-45, ay=35, font=dict(size=11, color='#52647D'))
+    rv = monthly_df[['Prior_Revenue','Current_Revenue','Prior_MTD_Revenue']].to_numpy(dtype=float)
+    rv = rv[np.isfinite(rv)]
+    axis = dict(title='SO Revenue ($)', overlaying='y', side='right', tickprefix='$', tickformat=',.0f', showgrid=False)
+    if rv.size:
+        low, high = min(0, rv.min()), max(0, rv.max())
+        span = max(high-low, 1)
+        axis['range'] = [low-.08*span if low<0 else 0, high+.25*span]
+    fig.update_layout(yaxis2=axis, height=580, margin=dict(t=100,r=105))
+else:
+    st.info('Revenue is not in this dataset yet. Run the updated data preparation notebook to enable revenue lines.')
 st.plotly_chart(fig, use_container_width=True, key='monthly_yoy_comparison', config={'edits': {'annotationPosition': True, 'annotationTail': True}})
 st.caption('Drag data labels to reposition them. Label positions may reset when filters change or the page reloads.')
 if not cutoff.is_month_end:
@@ -596,7 +662,7 @@ if not cutoff.is_month_end:
     cols[3].metric('vs. Prior Year Full Month', fmt(r.Achievement, True))
     st.caption('YoY compares matching calendar days. Missing globally reported dates produce N/A.')
 with st.expander('View Monthly YoY and MoM Summary'):
-    table = monthly_df.drop(columns=['Partial','Day']).rename(columns={'Prior_Full':f'{prior_year} Full Month SO','Prior_Comparable':f'{prior_year} Comparable SO','Current':f'{year} SO','YoY':'YoY %','MoM':'MoM %','Prior_Month':'Prior Month SO','Achievement':'vs. Prior Year Full Month %','Through':'Data Through'})
+    table = monthly_df.drop(columns=['Partial','Day']).rename(columns={'Prior_Full':f'{prior_year} Full Month SO','Prior_Comparable':f'{prior_year} Comparable SO','Current':f'{year} SO','YoY':'YoY %','MoM':'MoM %','Prior_Month':'Prior Month SO','Achievement':'vs. Prior Year Full Month %','Through':'Data Through','Prior_Revenue':f'{prior_year} Full Month Revenue','Prior_MTD_Revenue':f'{prior_year} Comparable Revenue','Current_Revenue':f'{year} Revenue'})
     st.dataframe(table, hide_index=True, use_container_width=True, column_config={c:st.column_config.NumberColumn(c, format='%.2f%%') for c in ['YoY %','MoM %','vs. Prior Year Full Month %']})
     st.download_button('Download Monthly Comparison', table.to_csv(index=False).encode('utf-8-sig'), f'Monthly_SO_{prior_year}_{year}.csv', 'text/csv')
 
