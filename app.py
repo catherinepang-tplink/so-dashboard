@@ -562,14 +562,28 @@ monthly_df = pd.DataFrame(records)
 x = np.arange(len(monthly_df))
 fig = go.Figure()
 fig.add_bar(x=x-.19, y=monthly_df.Prior_Full, width=.34, name=f'{prior_year} Full Month', marker_color='#94A3B8', customdata=monthly_df.Month, hovertemplate='%{customdata}: %{y:,.0f}<extra>%{fullData.name}</extra>')
-fig.add_bar(x=x+.19, y=monthly_df.Current, width=.34, name=f'{year} SO', marker_color='#0D9488', text=[f'1–{r.Day}' if r.Partial else '' for r in monthly_df.itertuples()], textposition='outside', customdata=monthly_df.Month, hovertemplate='%{customdata}: %{y:,.0f}<extra>%{fullData.name}</extra>')
+fig.add_bar(x=x+.19, y=monthly_df.Current, width=.34, name=f'{year} SO', marker_color='#0D9488', customdata=monthly_df.Month, hovertemplate='%{customdata}: %{y:,.0f}<extra>%{fullData.name}</extra>')
 if not cutoff.is_month_end:
     r = monthly_df.iloc[-1]
     if pd.notna(r.Prior_Comparable):
         fig.add_bar(x=[x[-1]-.19], y=[r.Prior_Comparable], width=.34, name=f'{prior_year} Comparable MTD', marker_color='#475569', hovertemplate=f'{r.Month} 1–{cutoff.day}: %{{y:,.0f}}<extra>%{{fullData.name}}</extra>')
-        fig.add_annotation(x=x[-1]-.19, y=r.Prior_Comparable, text=f'1–{cutoff.day}: {r.Prior_Comparable:,.0f}', showarrow=True, ax=-35, ay=-30)
+        fig.add_annotation(x=x[-1]-.19, y=r.Prior_Comparable, text=f'1–{cutoff.day}: {r.Prior_Comparable:,.0f}', showarrow=True, arrowhead=0, ax=-35, ay=-30, font=dict(size=11, color='#475569'))
+
+# Use annotations instead of bar text so labels can be dragged.
+for i, r in enumerate(monthly_df.itertuples()):
+    for xpos, value, color, suffix in [(i-.19, r.Prior_Full, '#64748B', ''), (i+.19, r.Current, '#0D9488', f'<br>1–{r.Day}' if r.Partial else '')]:
+        if pd.notna(value):
+            fig.add_annotation(x=xpos, y=value, text=f'{value:,.0f}{suffix}', showarrow=False, yanchor='bottom' if value >= 0 else 'top', yshift=4 if value >= 0 else -4, font=dict(size=11, color=color))
 fig.update_layout(template='plotly_white', barmode='overlay', height=500, yaxis_tickformat=',', yaxis_title='SO Units', xaxis=dict(tickmode='array', tickvals=x, ticktext=monthly_df.Month.tolist()), legend=dict(orientation='h', y=1.12), margin=dict(t=85))
-st.plotly_chart(fig, use_container_width=True, key='monthly_yoy_comparison')
+# Reserve space above the tallest bar for labels.
+values = monthly_df[['Prior_Full', 'Current', 'Prior_Comparable']].to_numpy(dtype=float)
+finite = values[np.isfinite(values)]
+if finite.size:
+    lo, hi = min(0, finite.min()), max(0, finite.max())
+    span = max(hi-lo, 1)
+    fig.update_yaxes(range=[lo - .08*span if lo < 0 else 0, hi + .16*span])
+st.plotly_chart(fig, use_container_width=True, key='monthly_yoy_comparison', config={'edits': {'annotationPosition': True, 'annotationTail': True}})
+st.caption('Drag data labels to reposition them. Label positions may reset when filters change or the page reloads.')
 if not cutoff.is_month_end:
     r = monthly_df.iloc[-1]
     st.markdown(f'#### {cutoff:%B %Y} — MTD through day {cutoff.day}')
