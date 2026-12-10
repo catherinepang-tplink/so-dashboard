@@ -5,6 +5,8 @@
 # ============================================================
 
 import streamlit as st
+import streamlit.components.v1 as components
+import plotly.io as pio
 import duckdb
 import pandas as pd
 import plotly.express as px
@@ -506,6 +508,54 @@ fig.update_layout(
     height=400
 )
 
+# Render editable annotations directly in a Plotly iframe, bypassing
+# Streamlit's native chart wrapper. Drag the text, not the arrow tip.
+def draggable_chart(fig, height):
+    config = dict(editable=True, responsive=True, displaylogo=False,
+                  edits=dict(annotationPosition=True, annotationTail=True,
+                             annotationText=False, axisTitleText=False,
+                             legendPosition=False, legendText=False,
+                             titleText=False, shapePosition=False,
+                             colorbarPosition=False, colorbarTitleText=False))
+    html = pio.to_html(fig, full_html=True, include_plotlyjs=True,
+                       config=config, default_width="100%", default_height=f"{height}px")
+    html = html.replace("<body>", '<body style="margin:0;padding:0">', 1)
+    components.html(html, height=height + 12, scrolling=False)
+
+
+def compact_axis(fig, axis_name, values, revenue=False):
+    # Keep raw plotted values and hover quantities; scale only visible labels.
+    vals = np.asarray(values, dtype=float).ravel()
+    vals = vals[np.isfinite(vals)]
+    threshold = 1_000_000 if revenue else 1_000
+    scale = threshold if vals.size and np.max(np.abs(vals)) >= threshold else 1
+    suffix = " (M)" if revenue and scale > 1 else " (K)" if scale > 1 else ""
+    prefix = "$" if revenue else ""
+    axis = fig.layout[axis_name]
+    axis.title.text = ("SO Revenue" if revenue else "SO Units") + suffix
+    if scale > 1 and axis.range is not None:
+        lo, hi = map(float, axis.range)
+        raw_step = (hi - lo) / 6
+        magnitude = 10 ** np.floor(np.log10(max(raw_step, 1)))
+        step = next((v * magnitude for v in (1, 2, 5, 10) if v * magnitude >= raw_step), 10 * magnitude)
+        ticks = np.arange(np.ceil(lo / step) * step, hi + step * 1e-8, step)
+        axis.update(tickmode="array", tickvals=ticks,
+                    ticktext=[f"{prefix}{v / scale:,.1f}".removesuffix(".0") for v in ticks], tickprefix="")
+    # All annotations on this axis are quantity labels; preserve MTD dates.
+    ref = "y2" if axis_name == "yaxis2" else "y"
+    for ann in fig.layout.annotations:
+        if (ann.yref or "y") != ref:
+            continue
+        text = ann.text or ""
+        before = text.split(": ", 1)[0] + ": " if ": " in text else ""
+        after = "<br>" + text.split("<br>", 1)[1] if "<br>" in text else ""
+        number = float(ann.y) / scale
+        # One decimal in compact mode avoids rounding small MTD values to zero.
+        formatted = (f"{number:,.1f}".removesuffix(".0") if scale > 1 else f"{number:,.0f}")
+        ann.text = before + prefix + formatted + after
+        ann.captureevents = True
+        ann.font.color = "#000000"
+
 # Draggable SO quantity labels above each trend point.
 for row in trend_df.itertuples(index=False):
     if pd.notna(row.SO):
@@ -523,12 +573,8 @@ if not trend_values.empty:
     span = max(hi - lo, abs(hi) * 0.1, 1)
     fig.update_yaxes(range=[lo - 0.10 * span, hi + 0.22 * span])
 
-st.plotly_chart(
-    fig,
-    use_container_width=True,
-    key="overall_so_trend",
-    config={"edits": {"annotationPosition": True, "annotationTail": True}}
-)
+compact_axis(fig, "yaxis", trend_values, revenue=(metric == "Revenue"))
+draggable_chart(fig, 400)
 st.caption("Drag data labels to reposition them. Positions may reset when filters change or the page reloads.")
 
 # ============================================================
@@ -649,7 +695,10 @@ if has_revenue:
     fig.update_layout(yaxis=dict(side='right'), yaxis2=axis, height=580, margin=dict(t=100,l=105,r=105))
 else:
     st.info('Revenue is not in this dataset yet. Run the updated data preparation notebook to enable revenue lines.')
-st.plotly_chart(fig, use_container_width=True, key='monthly_yoy_comparison', config={'edits': {'annotationPosition': True, 'annotationTail': True}})
+compact_axis(fig, "yaxis", values)
+if has_revenue:
+    compact_axis(fig, "yaxis2", rv, revenue=True)
+draggable_chart(fig, 580 if has_revenue else 500)
 st.caption('Drag data labels to reposition them. Label positions may reset when filters change or the page reloads.')
 if not cutoff.is_month_end:
     r = monthly_df.iloc[-1]
