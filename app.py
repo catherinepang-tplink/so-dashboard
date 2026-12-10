@@ -510,7 +510,32 @@ fig.update_layout(
 
 # Render editable annotations directly in a Plotly iframe, bypassing
 # Streamlit's native chart wrapper. Drag the text, not the arrow tip.
-def draggable_chart(fig, height):
+def draggable_chart(fig, height, zero_units=False):
+    for ann in fig.layout.annotations:
+        ann.arrowcolor = "#000000" if np.hypot(ann.ax or 0, ann.ay or 0) >= 60 else "rgba(0,0,0,0)"
+    script = r"""
+    const gd = document.getElementById('{plot_id}');
+    let busy = false;
+    gd.on('plotly_relayout', function(event) {
+        if (busy) return;
+        const patch = {};
+        (gd.layout.annotations || []).forEach((a, i) => {
+            const color = Math.hypot(a.ax || 0, a.ay || 0) >= 60 ? '#000000' : 'rgba(0,0,0,0)';
+            if (a.arrowcolor !== color) patch[`annotations[${i}].arrowcolor`] = color;
+        });
+        if (ZERO_UNITS && Object.keys(event).some(k => k.startsWith('yaxis.range') || k === 'yaxis.autorange')) {
+            const range = gd._fullLayout.yaxis.range;
+            if (range[0] !== 0 || range[1] <= 0) {
+                patch['yaxis.range'] = [0, Math.max(range[1], 1)];
+                patch['yaxis.autorange'] = false;
+            }
+        }
+        if (Object.keys(patch).length) {
+            busy = true;
+            Plotly.relayout(gd, patch).finally(() => { busy = false; });
+        }
+    });
+    """.replace("ZERO_UNITS", "true" if zero_units else "false")
     config = dict(editable=True, responsive=True, displaylogo=False,
                   edits=dict(annotationPosition=True, annotationTail=True,
                              annotationText=False, axisTitleText=False,
@@ -518,7 +543,8 @@ def draggable_chart(fig, height):
                              titleText=False, shapePosition=False,
                              colorbarPosition=False, colorbarTitleText=False))
     html = pio.to_html(fig, full_html=True, include_plotlyjs=True,
-                       config=config, default_width="100%", default_height=f"{height}px")
+                       config=config, default_width="100%", default_height=f"{height}px",
+                       post_script=script)
     html = html.replace("<body>", '<body style="margin:0;padding:0">', 1)
     components.html(html, height=height + 12, scrolling=False)
 
@@ -571,10 +597,10 @@ trend_values = trend_df["SO"].dropna().astype(float)
 if not trend_values.empty:
     lo, hi = trend_values.min(), trend_values.max()
     span = max(hi - lo, abs(hi) * 0.1, 1)
-    fig.update_yaxes(range=[lo - 0.10 * span, hi + 0.22 * span])
+    fig.update_yaxes(range=[0 if metric == "Units" else lo - 0.10 * span, max(hi + 0.22 * span, 1)])
 
 compact_axis(fig, "yaxis", trend_values, revenue=(metric == "Revenue"))
-draggable_chart(fig, 400)
+draggable_chart(fig, 400, zero_units=(metric == "Units"))
 st.caption("Drag data labels to reposition them. Positions may reset when filters change or the page reloads.")
 
 # ============================================================
@@ -658,11 +684,11 @@ finite = values[np.isfinite(values)]
 if finite.size:
     lo, hi = min(0, finite.min()), max(0, finite.max())
     span = max(hi-lo, 1)
-    fig.update_yaxes(range=[lo - .08*span if lo < 0 else 0, hi + .16*span])
+    fig.update_yaxes(range=[0, max(hi + .16*span, 1)], rangemode="nonnegative")
 # Revenue lines use an independent dollar axis; annotations remain draggable.
 if has_revenue:
     for column, offset, color, dash, name in [
-        ('Prior_Revenue', -.19, '#52647D', 'dash', f'{prior_year} Revenue'),
+        ('Prior_Revenue', -.19, '#60A5FA', 'dash', f'{prior_year} Revenue'),
         ('Current_Revenue', .19, '#D97706', 'solid', f'{year} Revenue')
     ]:
         fig.add_scatter(x=x+offset, y=monthly_df[column], yaxis='y2',
@@ -680,7 +706,7 @@ if has_revenue:
     if not cutoff.is_month_end and pd.notna(monthly_df.iloc[-1].Prior_MTD_Revenue):
         value = monthly_df.iloc[-1].Prior_MTD_Revenue
         fig.add_scatter(x=[x[-1]-.19], y=[value], yaxis='y2', mode='markers',
-                        name=f'{prior_year} Revenue MTD', marker=dict(color='#52647D', size=10, symbol='diamond'),
+                        name=f'{prior_year} Revenue MTD', marker=dict(color='#60A5FA', size=10, symbol='diamond'),
                         hovertemplate=f'1–{cutoff.day}: $%{{y:,.2f}}<extra></extra>')
         fig.add_annotation(x=x[-1]-.19, y=value, yref='y2',
                            text=f'1–{cutoff.day}: ${value:,.0f}', showarrow=True,
@@ -698,7 +724,7 @@ else:
 compact_axis(fig, "yaxis", values)
 if has_revenue:
     compact_axis(fig, "yaxis2", rv, revenue=True)
-draggable_chart(fig, 580 if has_revenue else 500)
+draggable_chart(fig, 580 if has_revenue else 500, zero_units=True)
 st.caption('Drag data labels to reposition them. Label positions may reset when filters change or the page reloads.')
 if not cutoff.is_month_end:
     r = monthly_df.iloc[-1]
