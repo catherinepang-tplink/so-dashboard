@@ -512,8 +512,9 @@ for row in trend_df.itertuples(index=False):
         fig.add_annotation(
             x=row.Period, y=row.SO,
             text=f"{row.SO:,.0f}",
-            showarrow=False, yanchor="bottom", yshift=8,
-            font=dict(size=11)
+            showarrow=True, arrowhead=0, ax=0, ay=-14,
+            arrowcolor="#000000", arrowwidth=1, standoff=3,
+            font=dict(size=11, color="#000000")
         )
 
 trend_values = trend_df["SO"].dropna().astype(float)
@@ -526,7 +527,7 @@ st.plotly_chart(
     fig,
     use_container_width=True,
     key="overall_so_trend",
-    config={"edits": {"annotationPosition": True, "annotationTail": True}}
+    config={"edits": {"annotationPosition": True, "annotationTail": False}}
 )
 st.caption("Drag data labels to reposition them. Positions may reset when filters change or the page reloads.")
 
@@ -597,13 +598,13 @@ if not cutoff.is_month_end:
     r = monthly_df.iloc[-1]
     if pd.notna(r.Prior_Comparable):
         fig.add_bar(x=[x[-1]-.19], y=[r.Prior_Comparable], width=.34, name=f'{prior_year} Comparable MTD', marker_color='#475569', hovertemplate=f'{r.Month} 1–{cutoff.day}: %{{y:,.0f}}<extra>%{{fullData.name}}</extra>')
-        fig.add_annotation(x=x[-1]-.19, y=r.Prior_Comparable, text=f'1–{cutoff.day}: {r.Prior_Comparable:,.0f}', showarrow=True, arrowhead=0, ax=-35, ay=-30, font=dict(size=11, color='#000000'))
+        fig.add_annotation(x=x[-1]-.19, y=r.Prior_Comparable, text=f'1–{cutoff.day}: {r.Prior_Comparable:,.0f}', showarrow=True, arrowhead=0, ax=-35, ay=-30, arrowcolor="#000000", arrowwidth=1, font=dict(size=11, color='#000000'))
 
 # Use annotations instead of bar text so labels can be dragged.
 for i, r in enumerate(monthly_df.itertuples()):
     for xpos, value, color, suffix in [(i-.19, r.Prior_Full, '#64748B', ''), (i+.19, r.Current, '#0D9488', f'<br>1–{r.Day}' if r.Partial else '')]:
         if pd.notna(value):
-            fig.add_annotation(x=xpos, y=value, text=f'{value:,.0f}{suffix}', showarrow=False, yanchor='bottom' if value >= 0 else 'top', yshift=4 if value >= 0 else -4, font=dict(size=11, color='#000000'))
+            fig.add_annotation(x=xpos, y=value, text=f'{value:,.0f}{suffix}', showarrow=True, arrowhead=0, ax=0, ay=-12 if value >= 0 else 12, arrowcolor='#000000', arrowwidth=1, standoff=3, font=dict(size=11, color='#000000'))
 fig.update_layout(template='plotly_white', barmode='overlay', height=500, yaxis_tickformat=',', yaxis_title='SO Units', xaxis=dict(tickmode='array', tickvals=x, ticktext=monthly_df.Month.tolist()), legend=dict(orientation='h', y=1.12), margin=dict(t=85))
 # Reserve space above the tallest bar for labels.
 values = monthly_df[['Prior_Full', 'Current', 'Prior_Comparable']].to_numpy(dtype=float)
@@ -628,16 +629,16 @@ if has_revenue:
             if pd.notna(value):
                 suffix = f'<br>1–{r.Day}' if r.Partial and column == 'Current_Revenue' else ''
                 fig.add_annotation(x=i+offset, y=value, yref='y2',
-                                   text=f'{value:,.0f}{suffix}', showarrow=False,
-                                   yanchor='bottom', yshift=12, font=dict(size=11, color='#000000'))
+                                   text=f'${value:,.0f}{suffix}', showarrow=True,
+                                   arrowhead=0, ax=0, ay=-17, arrowcolor='#000000', arrowwidth=1, standoff=4, font=dict(size=11, color='#000000'))
     if not cutoff.is_month_end and pd.notna(monthly_df.iloc[-1].Prior_MTD_Revenue):
         value = monthly_df.iloc[-1].Prior_MTD_Revenue
         fig.add_scatter(x=[x[-1]-.19], y=[value], yaxis='y2', mode='markers',
                         name=f'{prior_year} Revenue MTD', marker=dict(color='#52647D', size=10, symbol='diamond'),
                         hovertemplate=f'1–{cutoff.day}: $%{{y:,.2f}}<extra></extra>')
         fig.add_annotation(x=x[-1]-.19, y=value, yref='y2',
-                           text=f'1–{cutoff.day}: {value:,.0f}', showarrow=True,
-                           arrowhead=0, ax=-45, ay=35, font=dict(size=11, color='#000000'))
+                           text=f'1–{cutoff.day}: ${value:,.0f}', showarrow=True,
+                           arrowhead=0, ax=-45, ay=35, arrowcolor="#000000", arrowwidth=1, font=dict(size=11, color='#000000'))
     rv = monthly_df[['Prior_Revenue','Current_Revenue','Prior_MTD_Revenue']].to_numpy(dtype=float)
     rv = rv[np.isfinite(rv)]
     axis = dict(title='SO Revenue ($)', overlaying='y', side='left', tickprefix='$', tickformat=',.0f', showgrid=False)
@@ -648,7 +649,7 @@ if has_revenue:
     fig.update_layout(yaxis=dict(side='right'), yaxis2=axis, height=580, margin=dict(t=100,l=105,r=105))
 else:
     st.info('Revenue is not in this dataset yet. Run the updated data preparation notebook to enable revenue lines.')
-st.plotly_chart(fig, use_container_width=True, key='monthly_yoy_comparison', config={'edits': {'annotationPosition': True, 'annotationTail': True}})
+st.plotly_chart(fig, use_container_width=True, key='monthly_yoy_comparison', config={'edits': {'annotationPosition': True, 'annotationTail': False}})
 st.caption('Drag data labels to reposition them. Label positions may reset when filters change or the page reloads.')
 if not cutoff.is_month_end:
     r = monthly_df.iloc[-1]
