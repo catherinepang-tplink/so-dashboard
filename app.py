@@ -230,6 +230,18 @@ granularity = st.sidebar.radio(
     index=2
 )
 
+# Chart label settings (shared by both draggable charts)
+st.sidebar.divider()
+st.sidebar.subheader("Chart Label Settings")
+leader_line_threshold = st.sidebar.slider(
+    "Leader line distance (pixels)",
+    min_value=0,
+    max_value=200,
+    value=60,
+    step=5,
+    help="Show the connecting line when a label is at least this far from its data point. Zero always shows the line."
+)
+
 # Prevent invalid date selections
 if start_date > end_date:
     st.error("Start Date must be before or equal to End Date.")
@@ -512,7 +524,7 @@ fig.update_layout(
 # Streamlit's native chart wrapper. Drag the text, not the arrow tip.
 def draggable_chart(fig, height, zero_units=False):
     for ann in fig.layout.annotations:
-        ann.arrowcolor = "#000000" if np.hypot(ann.ax or 0, ann.ay or 0) >= 60 else "rgba(0,0,0,0)"
+        ann.arrowcolor = "#000000" if np.hypot(ann.ax or 0, ann.ay or 0) >= leader_line_threshold else "rgba(0,0,0,0)"
     script = r"""
     const gd = document.getElementById('{plot_id}');
     let busy = false;
@@ -520,7 +532,7 @@ def draggable_chart(fig, height, zero_units=False):
         if (busy) return;
         const patch = {};
         (gd.layout.annotations || []).forEach((a, i) => {
-            const color = Math.hypot(a.ax || 0, a.ay || 0) >= 60 ? '#000000' : 'rgba(0,0,0,0)';
+            const color = Math.hypot(a.ax || 0, a.ay || 0) >= LEADER_THRESHOLD ? '#000000' : 'rgba(0,0,0,0)';
             if (a.arrowcolor !== color) patch[`annotations[${i}].arrowcolor`] = color;
         });
         if (ZERO_UNITS && Object.keys(event).some(k => k.startsWith('yaxis.range') || k === 'yaxis.autorange')) {
@@ -535,7 +547,7 @@ def draggable_chart(fig, height, zero_units=False):
             Plotly.relayout(gd, patch).finally(() => { busy = false; });
         }
     });
-    """.replace("ZERO_UNITS", "true" if zero_units else "false")
+    """.replace("ZERO_UNITS", "true" if zero_units else "false").replace("LEADER_THRESHOLD", str(int(leader_line_threshold)))
     config = dict(editable=True, responsive=True, displaylogo=False,
                   edits=dict(annotationPosition=True, annotationTail=True,
                              annotationText=False, axisTitleText=False,
