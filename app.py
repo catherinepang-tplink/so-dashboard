@@ -527,7 +527,7 @@ st.plotly_chart(
     fig,
     use_container_width=True,
     key="overall_so_trend",
-    config={"edits": {"annotationPosition": True, "annotationTail": False}}
+    config={"edits": {"annotationPosition": True, "annotationTail": True}}
 )
 st.caption("Drag data labels to reposition them. Positions may reset when filters change or the page reloads.")
 
@@ -649,7 +649,7 @@ if has_revenue:
     fig.update_layout(yaxis=dict(side='right'), yaxis2=axis, height=580, margin=dict(t=100,l=105,r=105))
 else:
     st.info('Revenue is not in this dataset yet. Run the updated data preparation notebook to enable revenue lines.')
-st.plotly_chart(fig, use_container_width=True, key='monthly_yoy_comparison', config={'edits': {'annotationPosition': True, 'annotationTail': False}})
+st.plotly_chart(fig, use_container_width=True, key='monthly_yoy_comparison', config={'edits': {'annotationPosition': True, 'annotationTail': True}})
 st.caption('Drag data labels to reposition them. Label positions may reset when filters change or the page reloads.')
 if not cutoff.is_month_end:
     r = monthly_df.iloc[-1]
